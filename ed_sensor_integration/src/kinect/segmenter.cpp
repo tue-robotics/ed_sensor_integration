@@ -25,18 +25,41 @@
 
 #include <ed_sensor_integration/kinect/segmodules/sam_seg_module.h>
 #include <bmm/bayesian_mixture_model.hpp>
+#include <chrono>
 
 // ----------------------------------------------------------------------------------------------------
 
 Segmenter::Segmenter(tue::Configuration config)
     : config_(config)
 {
+    if (config_.readArray("surface_label_map"))
+    {
+        while (config_.nextArrayItem())
+        {
+            std::string entity_name, yolo_label;
+            if (config_.value("entity", entity_name) && config_.value("yolo_label", yolo_label))
+                surface_label_map_[entity_name] = yolo_label;
+        }
+        config_.endArray();
+    }
+
+    ROS_INFO("Starting async initialization of segmentation pipeline (YOLO & SAM)...");
+    // Note: Atomic flag does not prevent 2 threads from initializing the pipeline simultaneously.
+    // This is not needed as the pipeline should only be initialized once.
+    init_thread_ = std::thread([this, config]() mutable {
+        this->sam_pipeline_.initialize(config);
+        ROS_INFO("Async initialization of segmentation pipeline is complete!");
+    });
 }
 
 // ----------------------------------------------------------------------------------------------------
 
 Segmenter::~Segmenter()
 {
+    if (init_thread_.joinable())
+    {
+        init_thread_.join();
+    }
 }
 
 // ----------------------------------------------------------------------------------------------------
@@ -199,25 +222,94 @@ cv::Mat Segmenter::preprocessRGBForSegmentation(const cv::Mat& rgb_image,
 }
 // ----------------------------------------------------------------------------------------------------
 
-std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::DepthCamera& cam_model,
-                        const geo::Pose3D& sensor_pose, std::vector<EntityUpdate>& clusters, const cv::Mat& rgb_image, bool logging)
+SegmentationResult Segmenter::cluster(const cv::Mat& depth_image, const geo::DepthCamera& cam_model,
+                        const geo::Pose3D& sensor_pose, std::vector<EntityUpdate>& clusters, const cv::Mat& rgb_image,
+                        const std::string& area_description, bool verbose)
 {
     int width = depth_image.cols;
     int height = depth_image.rows;
     ROS_DEBUG("Cluster with depth image of size %i, %i", width, height);
 
-    std::vector<cv::Mat> masks = SegmentationPipeline(rgb_image.clone(), config_);
+    // Extract area name and entity from area_description (e.g. "on_top_of" and "dinner_table" from "on_top_of dinner_table")
+    std::string area_name;
+    std::string area_entity;
+    std::string ignore_label = "";
+
+    // this code block is an example for manually ignoring the supporting surface when looking for objects on top of it.
+
+    //index of the space that separates the 2 words in the area description (e.g. "on_top_of dinner_table")
+    // const std::size_t i_space = area_description.find(' ');
+    // if (i_space != std::string::npos)
+    // {
+    //     area_name   = area_description.substr(0, i_space);
+    //     area_entity = area_description.substr(i_space + 1);
+
+    //     if (area_name == "on_top_of")
+    //     {
+    //         const auto it = surface_label_map_.find(area_entity);
+    //         if (it != surface_label_map_.end())
+    //         {
+    //             ignore_label = it->second;
+    //         }
+    //     }
+    // }
+
+    // Pass verbose flag to measure latency in the segmentation pipeline
+    SegmentationResult seg_result = sam_pipeline_.process(rgb_image.clone(), depth_image, ignore_label, verbose);
+    std::vector<cv::Mat>& masks = seg_result.masks;
+
     ROS_DEBUG("Creating clusters");
 
     // Pre-allocate temporary storage (one per mask, avoid push_back races)
     std::vector<EntityUpdate> temp_clusters(masks.size());
     std::vector<bool> valid_cluster(masks.size(), false);
 
+    // BMM point cloud denoising
+    GMMParams params;
+    if (config_.readGroup("bmm"))
+    {
+        config_.value("psi0", params.psi0, tue::config::OPTIONAL);
+        config_.value("nu0", params.nu0, tue::config::OPTIONAL);
+        config_.value("alpha", params.alpha, tue::config::OPTIONAL);
+        config_.value("kappa0", params.kappa0, tue::config::OPTIONAL);
+        config_.endGroup();
+    }
+    // BMM timing: per-mask latencies stored for aggregation (thread-safe via indexing)
+    std::vector<double> bmm_latencies_ms(masks.size(), 0.0);
+
     // Parallel loop - each iteration is independent
     #pragma omp parallel for schedule(dynamic)
     for (size_t i = 0; i < masks.size(); ++i)
     {
-        const cv::Mat& mask = masks[i];
+        //Resize mask if needed so for the image to be the same size as the depth image (in case SAM produces a different size mask)
+        const cv::Mat& mask_orig = masks[i];
+
+        // Empty mask: SAM failed for this box (placeholder pushed to preserve alignment)
+        if (mask_orig.empty())
+        {
+            ROS_DEBUG("Skipping cluster %zu: SAM returned empty mask (segmentation failure for this box)", i);
+            continue;
+        }
+        // When looking on_top_of a surface, skip the supporting surface itself so it is
+        // never extracted as a cluster or passed through BMM.  The entity-to-YOLO-label
+        // mapping is read from the "surface_label_map" config array.
+        if (area_name == "on_top_of" && i < seg_result.labels.size())
+        {
+            const auto it = surface_label_map_.find(area_entity);
+            if (it != surface_label_map_.end() && seg_result.labels[i] == it->second)
+            {
+                ROS_WARN("Skipping cluster %zu: label '%s' is the supporting surface for area '%s' and area description '%s'",
+                          i, seg_result.labels[i].c_str(), area_name.c_str(), area_description.c_str());
+                continue;
+            }
+        }
+
+        cv::Mat mask;
+        if (mask_orig.rows != height || mask_orig.cols != width)
+            cv::resize(mask_orig, mask, cv::Size(width, height), 0, 0, cv::INTER_NEAREST);
+        else
+            mask = mask_orig;
+
         EntityUpdate cluster;  // local to this thread
 
         // Extract points from mask
@@ -235,21 +327,31 @@ std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::D
             }
         }
 
-        // Skip small clusters (< 100 points)
+        // Skip small clusters (< 100 points based on MIN_CLUSTER_POINTS)
         if (cluster.pixel_indices.size() < MIN_CLUSTER_POINTS) {
+            if (verbose)
+            {
+                const std::string label = (i < seg_result.labels.size()) ? seg_result.labels[i] : "?";
+                ROS_WARN("We reject cluster %zu with label '%s' because it has only %zu points", i, label.c_str(), cluster.pixel_indices.size());
+            }
             continue;  // valid_cluster[i] remains false
         }
 
-        // BMM point cloud denoising
-        GMMParams params;
-        config_.value("psi0", params.psi0);
-        config_.value("nu0", params.nu0);
-        config_.value("alpha", params.alpha);
-        config_.value("kappa0", params.kappa0);
+        if (verbose)
+        {
+            const std::string label = (i < seg_result.labels.size()) ? seg_result.labels[i] : "?";
+            ROS_WARN("Cluster %zu with label '%s': %zu points", i, label.c_str(), cluster.points.size());
+        }
 
+        // BMM inference with timing
+        auto bmm_start = std::chrono::high_resolution_clock::now();
 
         MAPGMM gmm(2, cluster.points, params); // 2 components: object + outliers
         gmm.fit(cluster.points, sensor_pose);
+
+        auto bmm_end = std::chrono::high_resolution_clock::now();
+        bmm_latencies_ms[i] = std::chrono::duration<double, std::milli>(bmm_end - bmm_start).count();
+
         // Get component assignments and inlier component
         std::vector<int> labels = gmm.get_labels();
         int inlier_component = gmm.get_inlier_component();
@@ -264,7 +366,7 @@ std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::D
             {
                 filtered_points.push_back(cluster.points[j]);
             }
-            else if (logging)
+            else if (verbose)
             {
                 outlier_points.push_back(cluster.points[j]);
             }
@@ -275,7 +377,7 @@ std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::D
             filtered_points.size() > MIN_RETENTION_RATIO * cluster.points.size()) {
             // Use filtered points
             cluster.points = filtered_points;
-            if (logging)
+            if (verbose)
             {
                 cluster.outlier_points = outlier_points;
                 // Transform outlier points to map frame
@@ -311,6 +413,17 @@ std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::D
         ed::convex_hull::create(points_2d, z_min, z_max, cluster.chull, cluster.pose_map);
         cluster.chull.complete = false;
 
+        // Assign YOLO classification label to this cluster
+        if (i < seg_result.labels.size())
+        {
+            cluster.label = seg_result.labels[i];
+            cluster.classification_confidence = seg_result.confidences[i];
+            if (verbose)
+            {
+                ROS_INFO("Cluster %zu classified as '%s' with confidence %.2f", i, cluster.label.c_str(), cluster.classification_confidence);
+            }
+        }
+
         // Store in thread-safe pre-allocated array
         temp_clusters[i] = cluster;
         valid_cluster[i] = true;
@@ -325,5 +438,29 @@ std::vector<cv::Mat> Segmenter::cluster(const cv::Mat& depth_image, const geo::D
         }
     }
 
-    return masks;
+    // Log BMM latency statistics if verbose is enabled
+    if (verbose)
+    {
+        double bmm_total_ms = 0.0;
+        double bmm_max_ms = 0.0;
+        int bmm_count = 0;
+        for (size_t i = 0; i < bmm_latencies_ms.size(); ++i)
+        {
+            if (bmm_latencies_ms[i] > 0.0)
+            {
+                bmm_total_ms += bmm_latencies_ms[i];
+                bmm_max_ms = std::max(bmm_max_ms, bmm_latencies_ms[i]);
+                bmm_count++;
+            }
+        }
+        double bmm_avg_ms = (bmm_count > 0) ? (bmm_total_ms / bmm_count) : 0.0;
+
+        ROS_WARN("\n=== BMM Latency (parallel execution) ===\n");
+        ROS_WARN("  BMM fits:      %d masks\n", bmm_count);
+        ROS_WARN("  BMM avg:       %7.2f ms/mask\n", bmm_avg_ms);
+        ROS_WARN("  BMM max:       %7.2f ms (slowest mask)\n", bmm_max_ms);
+        ROS_WARN("  BMM total:     %7.2f ms (sequential equivalent)\n", bmm_total_ms);
+    }
+
+    return seg_result;
 }
