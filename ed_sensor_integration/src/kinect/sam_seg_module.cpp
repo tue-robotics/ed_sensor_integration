@@ -1,4 +1,5 @@
 #include "ed_sensor_integration/kinect/segmodules/sam_seg_module.h"
+#include "ed/kinect/labels.h"
 
 #include <filesystem>
 #include <utility>
@@ -11,6 +12,7 @@
 #include <cctype>
 #include <cstdio>
 #include <limits>
+#include <optional>
 
 namespace
 {
@@ -56,6 +58,7 @@ SEG::Backend parseSamBackend(const std::string& backend_str)
 struct SamSegPipeline::Impl
 {
     YoloWrapper yoloWrapper;
+    LabelMap label_map;  // Empty: the labels of the model are used as they are
     DL_INIT_PARAM yolo_params;
     std::filesystem::path yolo_model_path;
 
@@ -85,11 +88,42 @@ void SamSegPipeline::initialize(tue::Configuration& config)
     if (config.value("yolo_backend", yolo_backend_str, tue::config::OPTIONAL))
         yolo_backend = parseYoloBackend(yolo_backend_str);
 
-    std::tie(pimpl_->yoloWrapper, pimpl_->yolo_params) = Initialize(yolo_model, yolo_backend);
+    std::optional<float> yolo_confidence_threshold;
+    double threshold;
+    if (config.value("yolo_confidence_threshold", threshold, tue::config::OPTIONAL))
+        yolo_confidence_threshold = static_cast<float>(threshold);
+
+    std::tie(pimpl_->yoloWrapper, pimpl_->yolo_params) = Initialize(yolo_model, yolo_backend, yolo_confidence_threshold);
 
     if (pimpl_->yoloWrapper.classes.empty())
-        ROS_WARN("YOLO model '%s' provides no class names: detections will have empty labels and 'ignore_label' "
-                 "filtering is disabled", yolo_model.c_str());
+        ROS_WARN("YOLO model '%s' provides no class names: detections will have no type", yolo_model.c_str());
+
+    ////////////////////////// LABEL MAP //////////////////////////////////////
+    std::string label_map_file;
+    if (config.value("label_map", label_map_file, tue::config::OPTIONAL))
+    {
+        std::string error;
+        if (pimpl_->label_map.load(label_map_file, error))
+        {
+            std::string unmatched;
+            std::size_t n_unmatched = 0;
+            for (const std::string& label : pimpl_->yoloWrapper.classes)
+            {
+                if (pimpl_->label_map.lookup(label).kind == LabelTarget::NONE)
+                {
+                    unmatched += (n_unmatched++ ? ", " : "") + label;
+                }
+            }
+            ROS_INFO("Label map '%s': %zu labels; %zu of the model's %zu labels match the object list. No type for: %s",
+                     label_map_file.c_str(), pimpl_->label_map.size(),
+                     pimpl_->yoloWrapper.classes.size() - n_unmatched, pimpl_->yoloWrapper.classes.size(),
+                     unmatched.empty() ? "-" : unmatched.c_str());
+        }
+        else
+        {
+            ROS_ERROR("No label map: %s. Using the labels of the model as they are.", error.c_str());
+        }
+    }
 
     ////////////////////////// SAM INITIALIZATION //////////////////////////////////////
     std::string sam_encoder, sam_decoder;
@@ -107,7 +141,7 @@ void SamSegPipeline::initialize(tue::Configuration& config)
     is_initialized_.store(true, std::memory_order_release);
 }
 
-SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& depth_image, const std::string& ignore_label, bool verbose)
+SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& depth_image, bool verbose)
 {
     SegmentationResult seg_result;
 
@@ -138,11 +172,18 @@ SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& de
             static_cast<size_t>(result.classId) < pimpl_->yoloWrapper.classes.size())
             yolo_class = pimpl_->yoloWrapper.classes[result.classId];
 
-        // Filter by ignore_label (typically the supporting surface itself)
-        if (!ignore_label.empty() && yolo_class == ignore_label)
+        // Translate the label into the object list: drop people and furniture, and give other detections the
+        // object or category they are (no type when the label matches nothing)
+        std::string type = yolo_class;
+        if (!pimpl_->label_map.empty())
         {
-            ROS_DEBUG("Pre-filtering box for '%s' (matches ignore_label '%s')", yolo_class.c_str(), ignore_label.c_str());
-            continue;
+            const LabelTarget target = pimpl_->label_map.lookup(yolo_class);
+            if (target.kind == LabelTarget::DROP)
+            {
+                ROS_DEBUG("Dropping box for '%s' (label map)", yolo_class.c_str());
+                continue;
+            }
+            type = target.name;
         }
 
         // Filter out boxes with no valid depth points within the target volume frustum
@@ -176,10 +217,10 @@ SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& de
         }
 
         pimpl_->sam_res.boxes.push_back(result.box);
-        seg_result.labels.push_back(yolo_class);
+        seg_result.labels.push_back(type);
         seg_result.confidences.push_back(result.confidence);
         ROS_DEBUG("Confidence: %f", result.confidence);
-        ROS_DEBUG("Class: %s", yolo_class.c_str());
+        ROS_DEBUG("Class: %s, type: %s", yolo_class.c_str(), type.c_str());
         ROS_DEBUG("Class ID: %d", result.classId);
     }
 

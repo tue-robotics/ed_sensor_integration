@@ -64,10 +64,7 @@ public:
      * @param rgb_image
      * @param verbose
      * @param area_description  Area description from the ROS service request (e.g. "on_top_of dinner_table").
-     *                          When the area name is "on_top_of", YOLO-detected supporting surfaces are
-     *                          skipped before any point extraction or BMM.  The mapping from the ED entity
-     *                          name (e.g. "dinner_table") to the YOLO class label (e.g. "dining table") is
-     *                          read from the "surface_label_map" array in the segmenter config block.
+     *                          Unused: supporting surfaces are dropped through the label map (see labels.h).
      * @return SegmentationResult containing masks, bounding boxes, labels, and confidences
      */
     SegmentationResult cluster(const cv::Mat& depth_image, const geo::DepthCamera& cam_model,
@@ -76,9 +73,6 @@ public:
 
 private:
     tue::Configuration config_;
-    /// Maps ED entity names to their Neural Network Classifier (YOLO) class label (acts as a lookup table).
-    /// Populated from the "surface_label_map" array in world_model_plugin_rgbd.yaml (entity: key + yolo_label: value).
-    std::unordered_map<std::string, std::string> surface_label_map_;
     SamSegPipeline sam_pipeline_;
     std::thread init_thread_;
 };

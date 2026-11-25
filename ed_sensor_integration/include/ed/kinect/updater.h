@@ -5,6 +5,7 @@
 #include "ed/kinect/fitter.h"
 #include "ed/kinect/segmenter.h"
 #include "ed/kinect/entity_update.h"
+#include "ed/kinect/labels.h"
 
 #include <cv_bridge/cv_bridge.h>
 #include <pcl/point_cloud.h>
@@ -83,6 +84,9 @@ private:
     Fitter fitter_;
 
     std::unique_ptr<Segmenter> segmenter_;
+
+    /// Per entity, the vote over the types of its detections
+    LabelVotes label_votes_;
 
     // Stores for each segmented entity with which area description it was found
     std::map<ed::UUID, std::string> id_to_area_description_;

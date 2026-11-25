@@ -35,7 +35,8 @@ struct SegmentationResult
 {
     std::vector<cv::Mat> masks;
     std::vector<cv::Rect> boxes;
-    std::vector<std::string> labels;      // YOLO class name per detection
+    std::vector<std::string> labels;      // Type per detection: object or category of the object list (label_map), or
+                                          // the YOLO class name without a label map; empty when it matches nothing
     std::vector<float> confidences;       // YOLO confidence per detection
     SegmentationLatency latency;          // Timing measurements (populated when verbose=true)
 };
@@ -52,7 +53,8 @@ public:
 
     /**
      * @brief Initialize the YOLO and SAM models from configuration.
-     * @param config Configuration containing model paths.
+     * @param config Configuration containing model paths, and optionally 'yolo_confidence_threshold' and
+     *        'label_map' (the translation of the model's labels into the object list, see labels.h).
      */
     void initialize(tue::Configuration& config);
 
@@ -60,11 +62,11 @@ public:
      * @brief Process the input image and generate segmentation masks.
      * @param img The input RGB image to segment.
      * @param depth_image Optionally, the filtered depth image to ignore bounding boxes outside our point cloud frustum.
-     * @param ignore_label Optionally, a specific YOLO label to skip inferring SAM on.
      * @param verbose If true, measure and populate latency timings.
-     * @return SegmentationResult The generated masks, bounding boxes, labels, and confidences.
+     * @return SegmentationResult The generated masks, bounding boxes, labels, and confidences. Detections whose label
+     *         the label map drops (people, furniture) are not segmented.
      */
-    SegmentationResult process(const cv::Mat& img, const cv::Mat& depth_image = cv::Mat(), const std::string& ignore_label = "", bool verbose = false);
+    SegmentationResult process(const cv::Mat& img, const cv::Mat& depth_image = cv::Mat(), bool verbose = false);
 
 private:
     struct Impl;

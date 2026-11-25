@@ -43,6 +43,7 @@ catkin_package(
   INCLUDE_DIRS include
   LIBRARIES
     ed_kinect
+    ed_kinect_labels
     ${PROJECT_NAME}_console_bridge
     ed_association
     ed_laser
@@ -76,12 +77,23 @@ add_library(ed_association
   src/association_matrix.cpp
 )
 
+# Translation of detector labels into the object list, and the vote over the types of an entity
+add_library(ed_kinect_labels
+  include/ed/kinect/labels.h
+  src/kinect/labels.cpp
+)
+target_link_libraries(ed_kinect_labels
+  ${catkin_LIBRARIES}
+)
+add_dependencies(ed_kinect_labels ${catkin_EXPORTED_TARGETS})
+
 add_library(ed_map_anything
   include/ed_sensor_integration/kinect/segmodules/sam_seg_module.h
   src/kinect/sam_seg_module.cpp
 )
 target_link_libraries(ed_map_anything
   ${PROJECT_NAME}_console_bridge
+  ed_kinect_labels
   ${OpenCV_LIBRARIES}
   ${PCL_LIBRARIES}
   ${catkin_LIBRARIES}
@@ -109,6 +121,7 @@ add_library(ed_kinect
 target_link_libraries(ed_kinect
   ${PROJECT_NAME}_console_bridge
   ed_association
+  ed_kinect_labels
   ed_map_anything
   ${OpenCV_LIBRARIES}
   ${catkin_LIBRARIES}
@@ -210,6 +223,7 @@ install(
     ed_association
     ed_clearer_plugin
     ed_kinect
+    ed_kinect_labels
     ed_kinect_plugin
     ed_laser
     ed_laser_plugin
@@ -241,6 +255,12 @@ if (CATKIN_ENABLE_TESTING)
     ${PROJECT_NAME}_console_bridge
     ed_kinect
     ${OpenCV_LIBRARIES}
+    ${catkin_LIBRARIES}
+  )
+
+  catkin_add_gtest(test_kinect_labels test/test_labels.cpp)
+  target_link_libraries(test_kinect_labels
+    ed_kinect_labels
     ${catkin_LIBRARIES}
   )
 

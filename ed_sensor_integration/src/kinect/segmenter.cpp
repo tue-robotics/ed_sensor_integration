@@ -32,17 +32,6 @@
 Segmenter::Segmenter(tue::Configuration config)
     : config_(config)
 {
-    if (config_.readArray("surface_label_map"))
-    {
-        while (config_.nextArrayItem())
-        {
-            std::string entity_name, yolo_label;
-            if (config_.value("entity", entity_name) && config_.value("yolo_label", yolo_label))
-                surface_label_map_[entity_name] = yolo_label;
-        }
-        config_.endArray();
-    }
-
     ROS_INFO("Starting async initialization of segmentation pipeline (YOLO & SAM)...");
     // Note: Atomic flag does not prevent 2 threads from initializing the pipeline simultaneously.
     // This is not needed as the pipeline should only be initialized once.
@@ -224,38 +213,14 @@ cv::Mat Segmenter::preprocessRGBForSegmentation(const cv::Mat& rgb_image,
 
 SegmentationResult Segmenter::cluster(const cv::Mat& depth_image, const geo::DepthCamera& cam_model,
                         const geo::Pose3D& sensor_pose, std::vector<EntityUpdate>& clusters, const cv::Mat& rgb_image,
-                        const std::string& area_description, bool verbose)
+                        const std::string& /*area_description*/, bool verbose)
 {
     int width = depth_image.cols;
     int height = depth_image.rows;
     ROS_DEBUG("Cluster with depth image of size %i, %i", width, height);
 
-    // Extract area name and entity from area_description (e.g. "on_top_of" and "dinner_table" from "on_top_of dinner_table")
-    std::string area_name;
-    std::string area_entity;
-    std::string ignore_label = "";
-
-    // this code block is an example for manually ignoring the supporting surface when looking for objects on top of it.
-
-    //index of the space that separates the 2 words in the area description (e.g. "on_top_of dinner_table")
-    // const std::size_t i_space = area_description.find(' ');
-    // if (i_space != std::string::npos)
-    // {
-    //     area_name   = area_description.substr(0, i_space);
-    //     area_entity = area_description.substr(i_space + 1);
-
-    //     if (area_name == "on_top_of")
-    //     {
-    //         const auto it = surface_label_map_.find(area_entity);
-    //         if (it != surface_label_map_.end())
-    //         {
-    //             ignore_label = it->second;
-    //         }
-    //     }
-    // }
-
     // Pass verbose flag to measure latency in the segmentation pipeline
-    SegmentationResult seg_result = sam_pipeline_.process(rgb_image.clone(), depth_image, ignore_label, verbose);
+    SegmentationResult seg_result = sam_pipeline_.process(rgb_image.clone(), depth_image, verbose);
     std::vector<cv::Mat>& masks = seg_result.masks;
 
     ROS_DEBUG("Creating clusters");
@@ -290,20 +255,6 @@ SegmentationResult Segmenter::cluster(const cv::Mat& depth_image, const geo::Dep
             ROS_DEBUG("Skipping cluster %zu: SAM returned empty mask (segmentation failure for this box)", i);
             continue;
         }
-        // When looking on_top_of a surface, skip the supporting surface itself so it is
-        // never extracted as a cluster or passed through BMM.  The entity-to-YOLO-label
-        // mapping is read from the "surface_label_map" config array.
-        if (area_name == "on_top_of" && i < seg_result.labels.size())
-        {
-            const auto it = surface_label_map_.find(area_entity);
-            if (it != surface_label_map_.end() && seg_result.labels[i] == it->second)
-            {
-                ROS_WARN("Skipping cluster %zu: label '%s' is the supporting surface for area '%s' and area description '%s'",
-                          i, seg_result.labels[i].c_str(), area_name.c_str(), area_description.c_str());
-                continue;
-            }
-        }
-
         cv::Mat mask;
         if (mask_orig.rows != height || mask_orig.cols != width)
             cv::resize(mask_orig, mask, cv::Size(width, height), 0, 0, cv::INTER_NEAREST);

@@ -1,5 +1,6 @@
 #include "ed/kinect/association.h"
 #include "ed/kinect/entity_update.h"
+#include "ed/kinect/labels.h"
 
 #include "ed_sensor_integration/association_matrix.h"
 
@@ -16,7 +17,7 @@
 // ----------------------------------------------------------------------------------------------------
 
 void associateAndUpdate(const std::vector<ed::EntityConstPtr>& entities, const rgbd::ImageConstPtr& image, const geo::Pose3D& sensor_pose,
-                        std::vector<EntityUpdate>& clusters, ed::UpdateRequest& req)
+                        std::vector<EntityUpdate>& clusters, ed::UpdateRequest& req, LabelVotes& votes)
 {
     if (clusters.empty())
         return;
@@ -224,11 +225,15 @@ void associateAndUpdate(const std::vector<ed::EntityConstPtr>& entities, const r
         // Set timestamp
         req.setLastUpdateTimestamp(id, image->getTimestamp());
 
-        // Set entity type from classification label (if available from YOLO/SAM segmentation)
+        // Set the entity type to the winner of the vote over its detections (if the detection has a type). A type
+        // that lost is removed, else ED keeps matching it.
         if (!cluster.label.empty())
         {
-            req.setType(id, cluster.label);
-            req.setExistenceProbability(id, cluster.classification_confidence);
+            const LabelVotes::Result vote = votes.vote(id.str(), cluster.label, cluster.classification_confidence);
+            req.setType(id, vote.type);
+            if (!vote.previous_type.empty() && vote.previous_type != vote.type)
+                req.removeType(id, vote.previous_type);
+            req.setExistenceProbability(id, vote.share);
         }
 
         // Add measurement

@@ -260,7 +260,7 @@ bool Updater::update(const ed::WorldModel& world, const rgbd::ImageConstPtr& ima
     // - - - - - - - - - - - - - - - - - - - - - - - -
     // Perform association and update
     errc.change("Kinect::Updater", "update: association");
-    associateAndUpdate(associatable_entities, image, sensor_pose, res.entity_updates, res.update_req);
+    associateAndUpdate(associatable_entities, image, sensor_pose, res.entity_updates, res.update_req, label_votes_);
 
     // - - - - - - - - - - - - -  - - - - - - - -  - - -
     // Remove entities that are not associated
@@ -286,6 +286,7 @@ bool Updater::update(const ed::WorldModel& world, const rgbd::ImageConstPtr& ima
                 ROS_INFO_STREAM("We can shoot a ray through the center(" << d << " > " << -p_3d.z << "), removing entity " << e->id());
                 res.update_req.removeEntity(e->id());
                 res.removed_entity_ids.push_back(e->id());
+                label_votes_.forget(e->id().str());
             }
         }
 
