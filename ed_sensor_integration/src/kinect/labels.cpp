@@ -87,17 +87,17 @@ LabelTarget LabelMap::lookup(const std::string& label) const
 
 LabelVotes::Result LabelVotes::vote(const std::string& entity_id, const std::string& type, double confidence)
 {
-    Tally& tally = tallies_[entity_id];
-    for (auto& total : tally.totals)
+    EntityVotes& votes = votes_per_entity_[entity_id];
+    for (auto& total : votes.total_per_type)
         total.second *= decay_;
-    tally.totals[type] += confidence;
+    votes.total_per_type[type] += confidence;
 
     // Start with the latest detection, so that it wins a tie
     Result result;
     result.type = type;
-    double best = tally.totals[type];
+    double best = votes.total_per_type[type];
     double sum = 0.0;
-    for (const auto& total : tally.totals)
+    for (const auto& total : votes.total_per_type)
     {
         sum += total.second;
         if (total.second > best)
@@ -107,7 +107,7 @@ LabelVotes::Result LabelVotes::vote(const std::string& entity_id, const std::str
         }
     }
     result.share = sum > 0.0 ? best / sum : 0.0;
-    result.previous_type = tally.winner;
-    tally.winner = result.type;
+    result.previous_type = votes.winner;
+    votes.winner = result.type;
     return result;
 }

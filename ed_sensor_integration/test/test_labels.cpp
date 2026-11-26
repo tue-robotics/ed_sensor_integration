@@ -143,3 +143,23 @@ int main(int argc, char** argv)
     testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+TEST(LabelVotes, ExampleOfTheHeader)
+{
+    LabelVotes votes;
+    LabelVotes::Result r = votes.vote("e1", "apple", 0.8);
+    EXPECT_EQ("apple", r.type);
+    EXPECT_DOUBLE_EQ(1.0, r.share);
+    EXPECT_EQ("", r.previous_type);
+
+    r = votes.vote("e1", "apple", 0.8);
+    EXPECT_EQ("apple", r.type);
+    EXPECT_DOUBLE_EQ(1.0, r.share);
+    EXPECT_EQ("apple", r.previous_type);
+
+    r = votes.vote("e1", "cup", 0.5);
+    EXPECT_EQ("apple", r.type);
+    EXPECT_NEAR(1.368 / 1.868, r.share, 1e-9);
+    EXPECT_NEAR(0.73, r.share, 0.005);
+    EXPECT_EQ("apple", r.previous_type);
+}

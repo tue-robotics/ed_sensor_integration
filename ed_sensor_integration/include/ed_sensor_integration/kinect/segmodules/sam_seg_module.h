@@ -54,7 +54,14 @@ public:
     /**
      * @brief Initialize the YOLO and SAM models from configuration.
      * @param config Configuration containing model paths, and optionally 'yolo_confidence_threshold' and
-     *        'label_map' (the translation of the model's labels into the object list, see labels.h).
+     *        'label_map' (the translation of the model's labels into the object list, see labels.h). Example:
+     *
+     *            yolo_model: .../yolo26m/yolo26m.trt
+     *            yolo_confidence_threshold: 0.4
+     *            label_map: ~/.ros/detector_label_map.yaml
+     *
+     *        With a label map it logs how many labels of the model match the object list, e.g. "Label map '...': 59
+     *        labels; 14 of the model's 80 labels match the object list. No type for: bicycle, car, ..."
      */
     void initialize(tue::Configuration& config);
 
@@ -62,7 +69,8 @@ public:
      * @brief Process the input image and generate segmentation masks.
      * @param img The input RGB image to segment.
      * @param depth_image Optionally, the filtered depth image to ignore bounding boxes outside our point cloud frustum.
-     * @param verbose If true, measure and populate latency timings.
+     * @param verbose If true, measure and populate latency timings ('verbose' of the rgbd plugin's segmenter
+     *        configuration, passed on by Updater and Segmenter).
      * @return SegmentationResult The generated masks, bounding boxes, labels, and confidences. Detections whose label
      *         the label map drops (people, furniture) are not segmented.
      */

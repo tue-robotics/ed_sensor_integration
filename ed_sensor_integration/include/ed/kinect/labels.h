@@ -9,7 +9,16 @@
  * @brief What a detector label means in the object list of the environment.
  *
  * The map is written by robocup_knowledge (`rosrun robocup_knowledge detector_label_map`, see
- * robocup_knowledge/detector_labels.py) from the object list of ROBOT_ENV; it does not depend on the model.
+ * robocup_knowledge/detector_labels.py) from the object list of ROBOT_ENV; it does not depend on the model (e.g.
+ * YOLO), so the same map serves every detector.
+ *
+ * Examples, with the impuls object list and the COCO labels of YOLO:
+ *
+ *     detector label   kind      name
+ *     "cup"            OBJECT    "cup"      an object of the list
+ *     "bottle"         CATEGORY  "drink"    some drink, not known which
+ *     "dining table"   DROP      ""         furniture: not segmented
+ *     "laptop"         NONE      ""         matches nothing: an object without a type
  */
 struct LabelTarget
 {
@@ -28,6 +37,8 @@ struct LabelTarget
 /**
  * @brief The form in which labels are compared: lower case, with runs of spaces, '-' and '_' as one '_'.
  *        Equal to robocup_knowledge.detector_labels.normalize.
+ *
+ * Example: " Dining  Table " -> "dining_table", "hair-gel" -> "hair_gel".
  */
 std::string normalizeLabel(const std::string& label);
 
@@ -39,21 +50,43 @@ class LabelMap
 public:
     /**
      * @brief Load the YAML file written by robocup_knowledge's detector_label_map.
+     *
+     * Example, the file
+     *
+     *     environment: impuls
+     *     labels:
+     *       - {label: "bottle", kind: category, name: "drink"}
+     *       - {label: "cup", kind: object, name: "cup"}
+     *       - {label: "dining_table", kind: drop}
+     *
+     * gives a map of size 3 with the entries (normalized label -> LabelTarget)
+     *
+     *     "bottle"       -> {CATEGORY, "drink"}
+     *     "cup"          -> {OBJECT, "cup"}
+     *     "dining_table" -> {DROP, ""}
+     *
      * @param filename Path of the file
-     * @param error Why the file could not be loaded
+     * @param error Why the file could not be loaded, e.g. "'map.yaml': label 'cup' has unknown kind 'thing'"
      * @return false when the file cannot be read; the map is then empty
      */
     bool load(const std::string& filename, std::string& error);
 
+    /// True when no map is loaded: the labels of the model are then used as they are
     bool empty() const { return targets_.empty(); }
+
+    /// Number of labels in the map, e.g. 3 for the example of load()
     std::size_t size() const { return targets_.size(); }
 
     /**
-     * @brief What a detector label means; kind NONE when the label matches nothing.
+     * @brief What a detector label means; kind NONE when the label matches nothing. The label is normalized first,
+     *        so the spelling of the model does not matter.
+     *
+     * Example, with the map of load(): lookup("Dining Table") -> {DROP, ""}, lookup("laptop") -> {NONE, ""}.
      */
     LabelTarget lookup(const std::string& label) const;
 
 private:
+    /// Normalized label -> what it means
     std::unordered_map<std::string, LabelTarget> targets_;
 };
 
@@ -80,23 +113,30 @@ public:
 
     /**
      * @brief Add a detection of an entity and return the type that wins.
+     *
+     * Example, three detections of entity "e1" (decay 0.9):
+     *
+     *     vote("e1", "apple", 0.8) -> totals apple 0.8               -> {type "apple", share 1.0,  previous ""}
+     *     vote("e1", "apple", 0.8) -> totals apple 1.52              -> {type "apple", share 1.0,  previous "apple"}
+     *     vote("e1", "cup",   0.5) -> totals apple 1.368, cup 0.5    -> {type "apple", share 0.73, previous "apple"}
      */
     Result vote(const std::string& entity_id, const std::string& type, double confidence);
 
     /**
-     * @brief Forget the votes of an entity that no longer exists.
+     * @brief Forget the votes of an entity that no longer exists, e.g. forget("e1") after ED removed entity "e1".
      */
-    void forget(const std::string& entity_id) { tallies_.erase(entity_id); }
+    void forget(const std::string& entity_id) { votes_per_entity_.erase(entity_id); }
 
 private:
-    struct Tally
+    /// The votes of one entity
+    struct EntityVotes
     {
-        std::map<std::string, double> totals;
-        std::string winner;
+        std::map<std::string, double> total_per_type;  ///< e.g. {"apple": 1.368, "cup": 0.5}
+        std::string winner;                            ///< Type that won the latest vote, e.g. "apple"
     };
 
     double decay_;
-    std::unordered_map<std::string, Tally> tallies_;
+    std::unordered_map<std::string, EntityVotes> votes_per_entity_;  ///< Entity id -> its votes
 };
 
 #endif
