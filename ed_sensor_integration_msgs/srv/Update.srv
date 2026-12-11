@@ -21,3 +21,11 @@ string[] updated_ids  # ids of updated entities
 string[] deleted_ids  # ids of deleted entities
 
 string error_msg      # Empty if no errors
+
+# What kind of error error_msg is, so that a caller can act on it. INVALID_REQUEST: the request names an entity or area
+# the update cannot use (no such entity, no such area). PERCEPTION_FAILED: the perception could not look ("Could not get
+# image", the segmentation models still loading); nothing was added or removed, and looking again may help.
+uint8 SUCCESS=0
+uint8 INVALID_REQUEST=1
+uint8 PERCEPTION_FAILED=2
+uint8 error_code

@@ -264,6 +264,13 @@ if (CATKIN_ENABLE_TESTING)
     ${catkin_LIBRARIES}
   )
 
+  catkin_add_gtest(test_segmentation_pipeline test/test_segmentation_pipeline.cpp)
+  target_link_libraries(test_segmentation_pipeline
+    ed_map_anything
+    ${OpenCV_LIBRARIES}
+    ${catkin_LIBRARIES}
+  )
+
   catkin_add_gtest(test_laser_fitting test/test_laser_segmenter.cpp)
   target_link_libraries(test_laser_fitting
     ${PROJECT_NAME}_console_bridge

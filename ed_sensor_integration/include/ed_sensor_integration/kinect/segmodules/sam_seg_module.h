@@ -39,6 +39,8 @@ struct SegmentationResult
                                           // the YOLO class name without a label map; empty when it matches nothing
     std::vector<float> confidences;       // YOLO confidence per detection
     SegmentationLatency latency;          // Timing measurements (populated when verbose=true)
+    std::string error;                    // Why nothing could be segmented, e.g. "the segmentation models are still
+                                          // loading"; empty when the models ran (then no masks means nothing seen)
 };
 
 /**
@@ -72,7 +74,8 @@ public:
      * @param verbose If true, measure and populate latency timings ('verbose' of the rgbd plugin's segmenter
      *        configuration, passed on by Updater and Segmenter).
      * @return SegmentationResult The generated masks, bounding boxes, labels, and confidences. Detections whose label
-     *         the label map drops (people, furniture) are not segmented.
+     *         the label map drops (people, furniture) are not segmented. Before initialize() has finished: no masks,
+     *         and `error` says so.
      */
     SegmentationResult process(const cv::Mat& img, const cv::Mat& depth_image = cv::Mat(), bool verbose = false);
 

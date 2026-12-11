@@ -251,6 +251,14 @@ bool Updater::update(const ed::WorldModel& world, const rgbd::ImageConstPtr& ima
     // filtered_rgb_image = segmenter_->preprocessRGBForSegmentation(rgb_image, filtered_depth_image);
     SegmentationResult cluster_result = segmenter_->cluster(filtered_depth_image, cam_model, sensor_pose, res.entity_updates, rgb_image, area_description, verbose);
 
+    if (!cluster_result.error.empty())
+    {
+        // Nothing was looked at: associating would remove every known object in view
+        res.perception_failed = true;
+        res.error << "Could not segment: " << cluster_result.error;
+        return false;
+    }
+
     std::vector<cv::Mat>& clustered_images = cluster_result.masks;
 
     if (verbose)

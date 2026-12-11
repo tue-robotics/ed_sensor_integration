@@ -48,6 +48,8 @@ struct UpdateResult
     std::vector<ed::UUID> removed_entity_ids;
     ed::UpdateRequest& update_req;
     std::stringstream error;
+    bool perception_failed = false;  // error is about the perception, which could not look at the area (the
+                                     // segmentation could not run): nothing was added or removed
 };
 
 // ----------------------------------------------------------------------------------------------------

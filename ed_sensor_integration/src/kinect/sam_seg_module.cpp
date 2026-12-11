@@ -147,6 +147,7 @@ SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& de
 
     if (!is_initialized_.load(std::memory_order_acquire)) {
         ROS_WARN_THROTTLE(1.0, "SamSegPipeline is currently initializing in the background. Skipping frame...");
+        seg_result.error = "the segmentation models are still loading";
         return seg_result;
     }
 

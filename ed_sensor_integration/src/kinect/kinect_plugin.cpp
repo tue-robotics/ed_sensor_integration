@@ -169,6 +169,7 @@ bool KinectPlugin::srvUpdate(ed_sensor_integration_msgs::Update::Request& req, e
     if (!image_buffer_.waitForRecentImage(image, sensor_pose, 2.0))
     {
         res.error_msg = "Could not get image";
+        res.error_code = ed_sensor_integration_msgs::UpdateResponse::PERCEPTION_FAILED;
         return true;
     }
 
@@ -188,6 +189,8 @@ bool KinectPlugin::srvUpdate(ed_sensor_integration_msgs::Update::Request& req, e
     if (!updater_->update(*world_, image, sensor_pose, kinect_update_req, kinect_update_res))
     {
         res.error_msg = kinect_update_res.error.str();
+        res.error_code = kinect_update_res.perception_failed ? ed_sensor_integration_msgs::UpdateResponse::PERCEPTION_FAILED
+                                                          : ed_sensor_integration_msgs::UpdateResponse::INVALID_REQUEST;
         return true;
     }
 
