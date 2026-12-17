@@ -143,13 +143,28 @@ void SamSegPipeline::initialize(tue::Configuration& config)
 
 SegmentationResult SamSegPipeline::process(const cv::Mat& img, const cv::Mat& depth_image, bool verbose)
 {
-    SegmentationResult seg_result;
-
     if (!is_initialized_.load(std::memory_order_acquire)) {
         ROS_WARN_THROTTLE(1.0, "SamSegPipeline is currently initializing in the background. Skipping frame...");
-        seg_result.error = "the segmentation models are still loading";
-        return seg_result;
+        SegmentationResult loading;
+        loading.error = "the segmentation models are still loading";
+        return loading;
     }
+    try
+    {
+        return segment(img, depth_image, verbose);
+    }
+    catch (const std::exception& e)  // a model that fails (e.g. out of GPU memory) says so: no masks is not "nothing"
+    {
+        ROS_ERROR_STREAM_THROTTLE(1.0, "SamSegPipeline: the segmentation failed: " << e.what());  // each frame fails
+        SegmentationResult failed;
+        failed.error = std::string("the segmentation failed: ") + e.what();
+        return failed;
+    }
+}
+
+SegmentationResult SamSegPipeline::segment(const cv::Mat& img, const cv::Mat& depth_image, bool verbose)
+{
+    SegmentationResult seg_result;
 
     // Total pipeline timing
     auto pipeline_start = std::chrono::high_resolution_clock::now();

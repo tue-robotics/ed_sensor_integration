@@ -74,12 +74,15 @@ public:
      * @param verbose If true, measure and populate latency timings ('verbose' of the rgbd plugin's segmenter
      *        configuration, passed on by Updater and Segmenter).
      * @return SegmentationResult The generated masks, bounding boxes, labels, and confidences. Detections whose label
-     *         the label map drops (people, furniture) are not segmented. Before initialize() has finished: no masks,
-     *         and `error` says so.
+     *         the label map drops (people, furniture) are not segmented. Before initialize() has finished, or when a
+     *         model throws (e.g. out of GPU memory): no masks, and `error` says why.
      */
     SegmentationResult process(const cv::Mat& img, const cv::Mat& depth_image = cv::Mat(), bool verbose = false);
 
 private:
+    //! The detection and segmentation of one image, by models that are loaded; may throw what the models throw
+    SegmentationResult segment(const cv::Mat& img, const cv::Mat& depth_image, bool verbose);
+
     struct Impl;
     std::unique_ptr<Impl> pimpl_;
     std::atomic<bool> is_initialized_;
